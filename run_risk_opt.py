@@ -22,7 +22,11 @@ from risk_metrics import (
 
 def fetch_returns() -> pd.DataFrame:
     raw = yf.download(UNIVERSE, start=START_DATE, end=END_DATE, auto_adjust=True, progress=False)["Close"]
-    return raw.pct_change().dropna(how="any")
+    missing = raw.columns[raw.isna().all()].tolist()
+    if missing:  # one delisted ticker would otherwise empty the whole table
+        print("No data, dropped:", ", ".join(missing))
+        raw = raw.drop(columns=missing)
+    return raw.pct_change(fill_method=None).dropna(how="any")
 
 
 def run_walkforward_backtest(returns_df: pd.DataFrame, opt_fn) -> tuple[pd.Series, pd.Series]:
@@ -59,7 +63,7 @@ def summarize(name: str, rets: pd.Series, var_s: pd.Series):
     sharpe = float(rets.mean() / (rets.std() + 1e-12) * np.sqrt(252))
     kupiec = kupiec_pof_test(rets.values, var_s.values, alpha=CONFIDENCE_LEVEL)
     print(
-        f"{name:<15} | CAGR: {cagr:6.2%} | Sharpe: {sharpe:5.2f} | "
+        f"{name:<15} | CAGR: {cagr:6.2%} | Vol: {rets.std() * np.sqrt(252):6.2%} | Sharpe: {sharpe:5.2f} | "
         f"MaxDD: {dd.min():7.2%} | VaR Exceedances: {kupiec['exceedances']}/{kupiec['observations']} "
         f"(p={kupiec['p_value']:.3f})"
     )
@@ -71,6 +75,7 @@ def main():
     print(f"Loaded {len(returns_df)} trading days across {returns_df.shape[1]} stocks.\n")
 
     strategies = {
+        "Equal Weight": lambda window: np.ones(window.shape[1]) / window.shape[1],
         "Min Variance": optimize_min_variance,
         "Max Sharpe": optimize_max_sharpe,
         "Risk Parity": optimize_risk_parity,
